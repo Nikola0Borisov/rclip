@@ -17,6 +17,9 @@ fi
 echo ":: Building (release)"
 cargo install --path . --locked --force
 
+echo ":: Linking rclip into /usr/local/bin so every shell and Hyprland binds can find it"
+sudo ln -sf "$HOME/.cargo/bin/rclip" /usr/local/bin/rclip
+
 echo ":: Installing systemd user service (not enabled)"
 mkdir -p ~/.config/systemd/user
 cp contrib/rclip.service ~/.config/systemd/user/rclip.service
