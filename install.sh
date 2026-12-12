@@ -20,6 +20,10 @@ cargo install --path . --locked --force
 echo ":: Linking rclip into /usr/local/bin so every shell and Hyprland binds can find it"
 sudo ln -sf "$HOME/.cargo/bin/rclip" /usr/local/bin/rclip
 
+echo ":: Adding rclip to your app launcher"
+mkdir -p ~/.local/share/applications
+cp contrib/rclip.desktop ~/.local/share/applications/rclip.desktop
+
 echo ":: Installing systemd user service (not enabled)"
 mkdir -p ~/.config/systemd/user
 cp contrib/rclip.service ~/.config/systemd/user/rclip.service
@@ -28,9 +32,11 @@ systemctl --user daemon-reload
 cat <<MSG
 
 Done. Next:
-  1. Run it once in a terminal so you can pick your screen:   rclip
-     (on Hyprland, tick "Allow a restore token" in the picker so it won't ask again)
-  2. Add a hotkey, e.g. in hyprland.conf:  bind = ALT, F10, exec, rclip save
-  3. Optional autostart:  systemctl --user enable --now rclip
-Clips go to ~/Videos/Clips. Settings: $(echo ~/.config/rclip/config.toml)
+  1. Start it:            rclip start      (pick your screen in the dialog;
+                                            tick "Allow a restore token" so it won't ask again)
+  2. Hotkey + autostart:  add these to ~/.config/hypr/hyprland.conf
+                            exec-once = rclip start
+                            bind = ALT, F10, exec, rclip save
+  3. Settings window:     rclip settings   (or "rclip" in your app launcher, or the tray icon)
+Clips go to ~/Videos/Clips.
 MSG

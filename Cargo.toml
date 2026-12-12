@@ -10,8 +10,10 @@ anyhow = "1.0.105"
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast"] }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 dirs = "7.0.0"
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
 gst = { package = "gstreamer", version = "0.25" }
 gst-app = { package = "gstreamer-app", version = "0.25" }
+ksni = { version = "0.3", features = ["blocking"] }
 serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.54.2", features = ["rt", "macros"] }
 toml = "1.2.3"

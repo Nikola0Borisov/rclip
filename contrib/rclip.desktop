@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=rclip
+GenericName=Instant replay / game clips
+Comment=Settings for the rclip replay buffer
+Exec=rclip settings
+Icon=media-record
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+Keywords=clip;replay;record;medal;shadowplay;

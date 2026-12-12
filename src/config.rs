@@ -31,6 +31,10 @@ pub struct Config {
     pub notify: bool,
     /// Scale the output down to this height (keeps aspect). 0 = native.
     pub max_height: u32,
+    /// "auto" (try zero-copy GPU capture, fall back to CPU), "gpu" or "cpu".
+    pub capture: String,
+    /// Show a tray icon while recording.
+    pub tray: bool,
 }
 
 impl Default for Config {
@@ -48,6 +52,8 @@ impl Default for Config {
             show_cursor: true,
             notify: true,
             max_height: 0,
+            capture: "auto".into(),
+            tray: true,
         }
     }
 }
@@ -63,6 +69,10 @@ fn state_dir() -> PathBuf {
         .or_else(dirs::data_local_dir)
         .unwrap_or_else(|| PathBuf::from("/tmp"))
         .join("rclip")
+}
+
+pub fn log_path() -> PathBuf {
+    state_dir().join("rclip.log")
 }
 
 pub fn restore_token_path() -> PathBuf {
@@ -87,11 +97,7 @@ impl Config {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            let body = format!(
-                "# rclip settings. Restart rclip after editing (systemctl --user restart rclip).\n{}",
-                toml::to_string_pretty(&cfg)?
-            );
-            std::fs::write(&path, body)?;
+            cfg.save()?;
             eprintln!("rclip: wrote default config to {}", path.display());
             return Ok(cfg);
         }
@@ -103,6 +109,19 @@ impl Config {
         cfg.fps = cfg.fps.clamp(10, 240);
         cfg.keyframe_interval_secs = cfg.keyframe_interval_secs.clamp(1, 10);
         Ok(cfg)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let path = config_path();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let body = format!(
+            "# rclip settings. Edit with `rclip settings`, or by hand and then `rclip restart`.\n{}",
+            toml::to_string_pretty(self)?
+        );
+        std::fs::write(&path, body).with_context(|| format!("writing {}", path.display()))?;
+        Ok(())
     }
 
     pub fn output_dir(&self) -> PathBuf {

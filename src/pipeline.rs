@@ -10,6 +10,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use gst::prelude::*;
 use std::sync::{Arc, Mutex};
 
+#[derive(Clone, Copy)]
 pub enum VideoSource {
     Portal { fd: i32, node_id: u32 },
     Test,
@@ -184,10 +185,29 @@ pub struct Built {
     pub pipeline: gst::Pipeline,
     pub encoder: String,
     pub has_audio: bool,
+    /// true = zero-copy GPU capture (DMA-BUF), false = CPU copy path.
+    pub gpu: bool,
 }
 
-pub fn build(cfg: &Config, src: VideoSource, ring: Arc<Mutex<Ring>>) -> Result<Built> {
+/// Which GPU import path an encoder can use, if any.
+fn gpu_path(enc_name: &str) -> Option<&'static str> {
+    match enc_name {
+        "nvh264enc" | "nvcudah264enc" if exists("glupload") && exists("glcolorconvert") => Some("gl"),
+        "vah264enc" | "vah264lpenc" if exists("vapostproc") => Some("va"),
+        _ => None,
+    }
+}
+
+pub fn build(
+    cfg: &Config,
+    src: VideoSource,
+    ring: Arc<Mutex<Ring>>,
+    want_gpu: bool,
+) -> Result<Built> {
     let pipeline = gst::Pipeline::with_name("rclip-capture");
+    let is_test = matches!(src, VideoSource::Test);
+    let (enc, fmt, enc_name) = make_encoder(cfg)?;
+    let gpu = if want_gpu && !is_test { gpu_path(&enc_name) } else { None };
 
     // ---------- video ----------
     let vsrc = match src {
@@ -196,7 +216,9 @@ pub fn build(cfg: &Config, src: VideoSource, ring: Arc<Mutex<Ring>>) -> Result<B
             e.set_property("fd", fd);
             e.set_property("path", node_id.to_string());
             set_if(&e, "do-timestamp", "true");
-            set_if(&e, "always-copy", "true");
+            if gpu.is_none() {
+                set_if(&e, "always-copy", "true");
+            }
             // Re-send the last frame when the screen is static.
             set_if(&e, "keepalive-time", "1000");
             e
@@ -208,6 +230,16 @@ pub fn build(cfg: &Config, src: VideoSource, ring: Arc<Mutex<Ring>>) -> Result<B
             e
         }
     };
+
+    // Ask the compositor to capture no faster than we encode. Without this,
+    // xdg-desktop-portal-hyprland captures at up to 120 fps, and every
+    // capture costs the compositor (and your game) GPU time.
+    let mem = match gpu {
+        Some(_) => "(memory:DMABuf)",
+        None => "",
+    };
+    let src_caps = caps_filter(&format!("video/x-raw{mem},max-framerate={}/1", cfg.fps))?;
+
     let vq = make("queue")?;
     set_if(&vq, "leaky", "downstream");
     set_if(&vq, "max-size-buffers", "4");
@@ -216,38 +248,52 @@ pub fn build(cfg: &Config, src: VideoSource, ring: Arc<Mutex<Ring>>) -> Result<B
 
     let rate = make("videorate")?;
     set_if(&rate, "skip-to-first", "true");
-    let scale = make("videoscale")?;
-    let rate_caps = if cfg.max_height > 0 {
-        // Keep aspect: only constrain height; videoscale picks width.
-        format!("video/x-raw,framerate={}/1,height=[1,{}]", cfg.fps, cfg.max_height)
+    let height = if cfg.max_height > 0 {
+        format!(",height=[1,{}]", cfg.max_height)
     } else {
-        format!("video/x-raw,framerate={}/1", cfg.fps)
+        String::new()
     };
-    let rate_filter = caps_filter(&rate_caps)?;
-    let conv = make("videoconvert")?;
-    set_if(&conv, "n-threads", "0");
 
-    let (enc, fmt, enc_name) = make_encoder(cfg)?;
-    let fmt_filter = caps_filter(&format!("video/x-raw,format={fmt}"))?;
-    let enc_q = make("queue")?;
-    let parse = make("h264parse")?;
-    let h264_caps = caps_filter("video/x-h264,stream-format=avc,alignment=au")?;
-    let vsink = make_appsink(ring.clone(), true);
-
-    let mut chain = vec![
-        vsrc,
-        vq,
-        rate,
-        scale,
-        rate_filter,
-        conv,
-        fmt_filter,
-        enc_q,
-        enc,
-        parse,
-        h264_caps,
-    ];
-    chain.push(vsink.upcast());
+    let mut chain = vec![vsrc, src_caps, vq];
+    match gpu {
+        Some("gl") => {
+            // DMA-BUF → GL texture → NV12 on the GPU → NVENC. No CPU copy.
+            chain.push(make("glupload")?);
+            chain.push(make("glcolorconvert")?);
+            if cfg.max_height > 0 {
+                chain.push(make("glcolorscale")?);
+            }
+            chain.push(rate);
+            chain.push(caps_filter(&format!(
+                "video/x-raw(memory:GLMemory),format=NV12,framerate={}/1{height}",
+                cfg.fps
+            ))?);
+        }
+        Some(_) => {
+            // DMA-BUF → VA surface (convert/scale on the GPU) → VA encoder.
+            chain.push(make("vapostproc")?);
+            chain.push(rate);
+            chain.push(caps_filter(&format!(
+                "video/x-raw(memory:VAMemory),format=NV12,framerate={}/1{height}",
+                cfg.fps
+            ))?);
+        }
+        None => {
+            let scale = make("videoscale")?;
+            let conv = make("videoconvert")?;
+            set_if(&conv, "n-threads", "0");
+            chain.push(rate);
+            chain.push(scale);
+            chain.push(caps_filter(&format!("video/x-raw,framerate={}/1{height}", cfg.fps))?);
+            chain.push(conv);
+            chain.push(caps_filter(&format!("video/x-raw,format={fmt}"))?);
+        }
+    }
+    chain.push(make("queue")?);
+    chain.push(enc);
+    chain.push(make("h264parse")?);
+    chain.push(caps_filter("video/x-h264,stream-format=avc,alignment=au")?);
+    chain.push(make_appsink(ring.clone(), true).upcast());
     pipeline.add_many(&chain)?;
     gst::Element::link_many(&chain).context("linking video chain")?;
 
@@ -261,7 +307,6 @@ pub fn build(cfg: &Config, src: VideoSource, ring: Arc<Mutex<Ring>>) -> Result<B
     }
 
     if let Some(aenc) = aenc {
-        let is_test = matches!(src_kind(&chain), SrcKind::Test);
         if is_test {
             let e = make("audiotestsrc")?;
             e.set_property("is-live", true);
@@ -326,17 +371,6 @@ pub fn build(cfg: &Config, src: VideoSource, ring: Arc<Mutex<Ring>>) -> Result<B
         pipeline,
         encoder: enc_name,
         has_audio,
+        gpu: gpu.is_some(),
     })
-}
-
-enum SrcKind {
-    Test,
-    Other,
-}
-
-fn src_kind(chain: &[gst::Element]) -> SrcKind {
-    match chain.first().and_then(|e| e.factory()) {
-        Some(f) if f.name() == "videotestsrc" => SrcKind::Test,
-        _ => SrcKind::Other,
-    }
 }
