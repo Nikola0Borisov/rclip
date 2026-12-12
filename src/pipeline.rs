@@ -203,6 +203,7 @@ pub fn build(
     src: VideoSource,
     ring: Arc<Mutex<Ring>>,
     want_gpu: bool,
+    cap_fps: bool,
 ) -> Result<Built> {
     let pipeline = gst::Pipeline::with_name("rclip-capture");
     let is_test = matches!(src, VideoSource::Test);
@@ -238,7 +239,11 @@ pub fn build(
         Some(_) => "(memory:DMABuf)",
         None => "",
     };
-    let src_caps = caps_filter(&format!("video/x-raw{mem},max-framerate={}/1", cfg.fps))?;
+    let src_caps = if cap_fps {
+        caps_filter(&format!("video/x-raw{mem},max-framerate={}/1", cfg.fps))?
+    } else {
+        caps_filter(&format!("video/x-raw{mem}"))?
+    };
 
     let vq = make("queue")?;
     set_if(&vq, "leaky", "downstream");
@@ -257,7 +262,9 @@ pub fn build(
     let mut chain = vec![vsrc, src_caps, vq];
     match gpu {
         Some("gl") => {
-            // DMA-BUF → GL texture → NV12 on the GPU → NVENC. No CPU copy.
+            // DMA-BUF → GL texture → NVENC. No CPU copy. Format is left to
+            // negotiation: imported DMA-BUFs are often external-OES textures
+            // that glcolorconvert can only turn into RGBA, which NVENC takes.
             chain.push(make("glupload")?);
             chain.push(make("glcolorconvert")?);
             if cfg.max_height > 0 {
@@ -265,7 +272,7 @@ pub fn build(
             }
             chain.push(rate);
             chain.push(caps_filter(&format!(
-                "video/x-raw(memory:GLMemory),format=NV12,framerate={}/1{height}",
+                "video/x-raw(memory:GLMemory),framerate={}/1{height}",
                 cfg.fps
             ))?);
         }

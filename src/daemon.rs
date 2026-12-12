@@ -33,7 +33,14 @@ pub fn notify(cfg: &Config, title: &str, body: &str) {
 }
 
 /// Wait until the first encoded video frame lands in the ring, or fail.
-fn wait_first_frame(p: &gst::Pipeline, ring: &Mutex<Ring>, timeout: Duration) -> Result<()> {
+/// With `accept_timeout`, a quiet stream (no error, no frames yet, e.g. a
+/// static screen) counts as success.
+fn wait_first_frame(
+    p: &gst::Pipeline,
+    ring: &Mutex<Ring>,
+    timeout: Duration,
+    accept_timeout: bool,
+) -> Result<()> {
     let bus = p.bus().unwrap();
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -48,43 +55,66 @@ fn wait_first_frame(p: &gst::Pipeline, ring: &Mutex<Ring>, timeout: Duration) ->
             bail!("{} ({})", e.error(), e.debug().map(|d| d.to_string()).unwrap_or_default());
         }
     }
+    if accept_timeout {
+        return Ok(());
+    }
     bail!("no video frames after {}s", timeout.as_secs())
 }
 
+/// Try capture setups from fastest to most compatible until one produces
+/// frames: GPU zero-copy → CPU copy → CPU copy without the fps request.
 fn start_pipeline(
     cfg: &Config,
     source: pipeline::VideoSource,
     ring: &Arc<Mutex<Ring>>,
 ) -> Result<pipeline::Built> {
-    let want_gpu = cfg.capture != "cpu";
-    let built = pipeline::build(cfg, source, ring.clone(), want_gpu)?;
-    if !built.gpu {
-        built.pipeline.set_state(gst::State::Playing).context("could not start capture")?;
-        return Ok(built);
+    let mut attempts: Vec<(bool, bool, &str)> = Vec::new();
+    if cfg.capture != "cpu" {
+        attempts.push((true, true, "GPU zero-copy"));
     }
-    let gpu_try = built
-        .pipeline
-        .set_state(gst::State::Playing)
-        .map_err(|e| anyhow!("{e}"))
-        .and_then(|_| wait_first_frame(&built.pipeline, ring, Duration::from_secs(8)));
-    match gpu_try {
-        Ok(()) => Ok(built),
-        Err(e) => {
-            let _ = built.pipeline.set_state(gst::State::Null);
-            if cfg.capture == "gpu" {
-                bail!("GPU capture failed: {e:#}");
+    if cfg.capture != "gpu" {
+        attempts.push((false, true, "CPU copy"));
+        attempts.push((false, false, "CPU copy without fps cap"));
+    }
+    let mut last_err = anyhow!("no capture method to try");
+    let n = attempts.len();
+    for (i, (gpu, cap_fps, label)) in attempts.into_iter().enumerate() {
+        let is_last = i + 1 == n;
+        {
+            let mut r = ring.lock().unwrap();
+            r.video.pkts.clear();
+            r.audio.pkts.clear();
+        }
+        let built = match pipeline::build(cfg, source, ring.clone(), gpu, cap_fps) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("rclip: {label}: couldn't set up ({e:#})");
+                last_err = e;
+                continue;
             }
-            eprintln!("rclip: zero-copy GPU capture didn't work ({e:#}); using CPU copy path");
-            {
-                let mut r = ring.lock().unwrap();
-                r.video.pkts.clear();
-                r.audio.pkts.clear();
+        };
+        if gpu && !built.gpu {
+            // Encoder has no GPU import path; the next attempt covers CPU.
+            continue;
+        }
+        let res = built
+            .pipeline
+            .set_state(gst::State::Playing)
+            .map_err(|e| anyhow!("{e}"))
+            .and_then(|_| wait_first_frame(&built.pipeline, ring, Duration::from_secs(8), is_last));
+        match res {
+            Ok(()) => {
+                eprintln!("rclip: capture method: {label}");
+                return Ok(built);
             }
-            let built = pipeline::build(cfg, source, ring.clone(), false)?;
-            built.pipeline.set_state(gst::State::Playing).context("could not start capture")?;
-            Ok(built)
+            Err(e) => {
+                let _ = built.pipeline.set_state(gst::State::Null);
+                eprintln!("rclip: {label}: didn't produce video ({e:#})");
+                last_err = e;
+            }
         }
     }
+    Err(last_err.context("every capture method failed"))
 }
 
 pub fn run(test: bool) -> Result<()> {
