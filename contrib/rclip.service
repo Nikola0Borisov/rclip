@@ -1,0 +1,12 @@
+[Unit]
+Description=rclip replay buffer (instant game clips)
+PartOf=graphical-session.target
+After=graphical-session.target xdg-desktop-portal.service pipewire.service
+
+[Service]
+ExecStart=%h/.cargo/bin/rclip run
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

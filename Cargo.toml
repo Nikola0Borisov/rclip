@@ -1,0 +1,22 @@
+[package]
+name = "rclip"
+version = "0.1.0"
+edition = "2024"
+description = "Always-on replay buffer (instant clips) for Linux / Wayland"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0.105"
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast"] }
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+dirs = "7.0.0"
+gst = { package = "gstreamer", version = "0.25" }
+gst-app = { package = "gstreamer-app", version = "0.25" }
+serde = { version = "1.0.230", features = ["derive"] }
+tokio = { version = "1.54.2", features = ["rt", "macros"] }
+toml = "1.2.3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
