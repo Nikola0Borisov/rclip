@@ -15,12 +15,8 @@ pub fn run() -> Result<()> {
             .with_min_inner_size([380.0, 480.0]),
         ..Default::default()
     };
-    eframe::run_native(
-        "rclip",
-        options,
-        Box::new(|_cc| Ok(Box::new(App::new()))),
-    )
-    .map_err(|e| anyhow!("could not open the settings window: {e}"))
+    eframe::run_native("rclip", options, Box::new(|_cc| Ok(Box::new(App::new()))))
+        .map_err(|e| anyhow!("could not open the settings window: {e}"))
 }
 
 struct App {
@@ -68,12 +64,7 @@ impl App {
     }
 }
 
-fn combo<T: PartialEq + Copy>(
-    ui: &mut egui::Ui,
-    id: &str,
-    value: &mut T,
-    options: &[(T, &str)],
-) {
+fn combo<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, value: &mut T, options: &[(T, &str)]) {
     let current = options
         .iter()
         .find(|(v, _)| v == value)
@@ -136,7 +127,9 @@ impl eframe::App for App {
                             ui.label("Recorder is not running.");
                             if ui.button("Start recorder").clicked() {
                                 self.message = match crate::start_background() {
-                                    Ok(()) => "Starting… pick your screen if a dialog opens.".into(),
+                                    Ok(()) => {
+                                        "Starting… pick your screen if a dialog opens.".into()
+                                    }
                                     Err(e) => format!("{e:#}"),
                                 };
                             }
@@ -152,93 +145,127 @@ impl eframe::App for App {
 
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new("Clip").strong());
-                egui::Grid::new("clip").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label("Clip length");
-                    let r = ui.add(
-                        egui::Slider::new(&mut self.cfg.clip_seconds, 5..=300).suffix(" s"),
-                    );
-                    if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                        // Applies live, no restart needed.
-                        let _ = crate::send(&format!("length {}", self.cfg.clip_seconds));
-                    }
-                    ui.end_row();
+                egui::Grid::new("clip")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("Clip length");
+                        let r = ui.add(
+                            egui::Slider::new(&mut self.cfg.clip_seconds, 5..=300).suffix(" s"),
+                        );
+                        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                            // Applies live, no restart needed.
+                            let _ = crate::send(&format!("length {}", self.cfg.clip_seconds));
+                        }
+                        ui.end_row();
 
-                    ui.label("Save to");
-                    ui.text_edit_singleline(&mut self.cfg.output_dir);
-                    ui.end_row();
-                });
+                        ui.label("Save to");
+                        ui.text_edit_singleline(&mut self.cfg.output_dir);
+                        ui.end_row();
+                    });
 
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new("Video").strong());
-                egui::Grid::new("video").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label("Frame rate");
-                    combo(ui, "fps", &mut self.cfg.fps, &[
-                        (30, "30 fps"), (60, "60 fps"), (90, "90 fps"),
-                        (120, "120 fps"), (144, "144 fps"),
-                    ]);
-                    ui.end_row();
+                egui::Grid::new("video")
+                    .num_columns(2)
+                    .spacing([12.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label("Frame rate");
+                        combo(
+                            ui,
+                            "fps",
+                            &mut self.cfg.fps,
+                            &[
+                                (30, "30 fps"),
+                                (60, "60 fps"),
+                                (90, "90 fps"),
+                                (120, "120 fps"),
+                                (144, "144 fps"),
+                            ],
+                        );
+                        ui.end_row();
 
-                    ui.label("Resolution");
-                    combo(ui, "res", &mut self.cfg.max_height, &[
-                        (0, "Native"), (1440, "1440p"), (1080, "1080p"), (720, "720p"),
-                    ]);
-                    ui.end_row();
+                        ui.label("Resolution");
+                        combo(
+                            ui,
+                            "res",
+                            &mut self.cfg.max_height,
+                            &[
+                                (0, "Native"),
+                                (1440, "1440p"),
+                                (1080, "1080p"),
+                                (720, "720p"),
+                            ],
+                        );
+                        ui.end_row();
 
-                    ui.label("Quality");
-                    combo(ui, "bitrate", &mut self.cfg.bitrate_kbps, &[
-                        (8_000, "Low (8 Mbps)"),
-                        (15_000, "Medium (15 Mbps)"),
-                        (20_000, "High (20 Mbps)"),
-                        (40_000, "Very high (40 Mbps)"),
-                        (80_000, "Insane (80 Mbps)"),
-                    ]);
-                    ui.end_row();
+                        ui.label("Quality");
+                        combo(
+                            ui,
+                            "bitrate",
+                            &mut self.cfg.bitrate_kbps,
+                            &[
+                                (8_000, "Low (8 Mbps)"),
+                                (15_000, "Medium (15 Mbps)"),
+                                (20_000, "High (20 Mbps)"),
+                                (40_000, "Very high (40 Mbps)"),
+                                (80_000, "Insane (80 Mbps)"),
+                            ],
+                        );
+                        ui.end_row();
 
-                    ui.label("Bitrate");
-                    ui.add(
-                        egui::Slider::new(&mut self.cfg.bitrate_kbps, 2_000..=100_000)
-                            .logarithmic(true)
-                            .suffix(" kbps"),
-                    );
-                    ui.end_row();
+                        ui.label("Bitrate");
+                        ui.add(
+                            egui::Slider::new(&mut self.cfg.bitrate_kbps, 2_000..=100_000)
+                                .logarithmic(true)
+                                .suffix(" kbps"),
+                        );
+                        ui.end_row();
 
-                    ui.label("Encoder");
-                    let mut enc = self.cfg.encoder.clone();
-                    egui::ComboBox::from_id_salt("enc").selected_text(&enc).show_ui(ui, |ui| {
-                        for (v, l) in [
-                            ("auto", "auto"),
-                            ("nvenc", "nvenc (NVIDIA)"),
-                            ("vaapi", "vaapi (AMD / Intel)"),
-                            ("x264", "x264 (CPU)"),
-                        ] {
-                            ui.selectable_value(&mut enc, v.to_string(), l);
-                        }
+                        ui.label("Encoder");
+                        let mut enc = self.cfg.encoder.clone();
+                        egui::ComboBox::from_id_salt("enc")
+                            .selected_text(&enc)
+                            .show_ui(ui, |ui| {
+                                for (v, l) in [
+                                    ("auto", "auto"),
+                                    ("nvenc", "nvenc (NVIDIA)"),
+                                    ("vaapi", "vaapi (AMD / Intel)"),
+                                    ("x264", "x264 (CPU)"),
+                                ] {
+                                    ui.selectable_value(&mut enc, v.to_string(), l);
+                                }
+                            });
+                        self.cfg.encoder = enc;
+                        ui.end_row();
+
+                        ui.label("Capture");
+                        let mut cap = self.cfg.capture.clone();
+                        egui::ComboBox::from_id_salt("cap")
+                            .selected_text(&cap)
+                            .show_ui(ui, |ui| {
+                                for (v, l) in [
+                                    ("auto", "auto"),
+                                    ("gpu", "gpu (zero-copy)"),
+                                    ("cpu", "cpu (most compatible)"),
+                                ] {
+                                    ui.selectable_value(&mut cap, v.to_string(), l);
+                                }
+                            });
+                        self.cfg.capture = cap;
+                        ui.end_row();
+
+                        ui.label("Keyframe every");
+                        ui.add(
+                            egui::Slider::new(&mut self.cfg.keyframe_interval_secs, 1..=5)
+                                .suffix(" s"),
+                        );
+                        ui.end_row();
+
+                        ui.label("");
+                        ui.checkbox(&mut self.cfg.show_cursor, "Show mouse cursor");
+                        ui.end_row();
                     });
-                    self.cfg.encoder = enc;
-                    ui.end_row();
-
-                    ui.label("Capture");
-                    let mut cap = self.cfg.capture.clone();
-                    egui::ComboBox::from_id_salt("cap").selected_text(&cap).show_ui(ui, |ui| {
-                        for (v, l) in [
-                            ("auto", "auto"),
-                            ("gpu", "gpu (zero-copy)"),
-                            ("cpu", "cpu (most compatible)"),
-                        ] {
-                            ui.selectable_value(&mut cap, v.to_string(), l);
-                        }
-                    });
-                    self.cfg.capture = cap;
-                    ui.end_row();
-
-                    ui.label("Keyframe every");
-                    ui.add(egui::Slider::new(&mut self.cfg.keyframe_interval_secs, 1..=5).suffix(" s"));
-                    ui.end_row();
-
-                    ui.label("");
-                    ui.checkbox(&mut self.cfg.show_cursor, "Show mouse cursor");
-                    ui.end_row();
-                });
 
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new("Audio").strong());

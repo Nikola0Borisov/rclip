@@ -1,159 +1,244 @@
 # rclip
 
-An always-on replay buffer for Linux, like Medal's instant clips. It records
-your screen all the time, keeps only the last N seconds of **encoded** video in
-RAM, and writes them to an `.mp4` when you press a hotkey. No re-encoding on
-save, so clips appear in under a second.
+**Instant replay for Linux.** rclip records your screen in the background and
+keeps the last 30 seconds in memory. When something cool happens in a game,
+press a key and those 30 seconds are saved as an `.mp4`. It works like Medal
+or ShadowPlay's instant replay, but it's built for Wayland.
 
-Built for Arch / CachyOS on Wayland (Hyprland, KDE, GNOME), NVIDIA or AMD/Intel.
+<p align="center"><img src="docs/settings.png" alt="rclip settings window" width="380"></p>
 
-```
-screen (xdg-desktop-portal → PipeWire) ─► H.264 GPU encoder ─┐
-desktop audio (+ mic) ─► AAC ─────────────────────────────────┴► ring buffer (last 30s)
-                                       `rclip save` (hotkey) ─► mp4mux ─► ~/Videos/Clips/clip_….mp4
-```
+## Features
+
+- **Always-on replay buffer**: 5 to 600 seconds, kept as compressed video in RAM (30s at 20 Mbps is about 75 MB)
+- **Hardware encoding**: NVENC (NVIDIA) or VA-API (AMD / Intel), with x264 as a CPU fallback
+- **Instant saves**: clips are written without re-encoding, so they appear in under a second
+- **Game and mic audio**: records desktop audio, plus your microphone mixed into the same track if you want
+- **Wayland native**: captures through xdg-desktop-portal and PipeWire, and works on Hyprland, KDE Plasma and GNOME
+- **Low overhead**: zero-copy GPU capture where supported, and only asks the compositor for the frames it needs
+- **Tray icon, settings window and notifications**, or drive it entirely from the CLI
+- Clips always start on a keyframe, so they never open on a smeared frame
+
+## Requirements
+
+- Linux with a Wayland compositor and an xdg-desktop-portal backend
+  (`xdg-desktop-portal-hyprland`, `-kde` or `-gnome`)
+- PipeWire (default on modern distros)
+- GStreamer 1.22+ with the good, bad and ugly plugins plus libav
+- Rust 1.88+ to build
+
+rclip is developed on Arch / CachyOS with Hyprland. Other distros should work
+if the same GStreamer plugins are installed.
 
 ## Install
 
+### Arch / CachyOS / Manjaro
+
 ```sh
-cd ~/Projects/rclip
+git clone https://github.com/Nikola0Borisov/rclip
+cd rclip
 bash install.sh
 ```
 
-This installs the GStreamer packages with pacman, builds with
-`cargo install --path .`, links `rclip` into `/usr/local/bin` (so fish and
-Hyprland binds can find it), adds an **rclip** entry to your app launcher, and
-drops a systemd user unit (not enabled).
+`install.sh` installs the dependencies with pacman, builds a release binary
+with `cargo install`, links it into `/usr/local/bin`, and adds an **rclip**
+entry to your app launcher.
 
-Packages it needs: `gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad
-gst-plugins-ugly gst-libav gst-plugin-pipewire libnotify`, plus a portal
-backend such as `xdg-desktop-portal-hyprland`.
+### Other distros
 
-To update after pulling new code, run `bash install.sh` again, then `rclip restart`.
-
-## Running it in the background (no terminal)
-
-`rclip start` launches the recorder detached from the terminal and returns
-right away. You can close the terminal and it keeps recording. Output goes
-to a log file (`rclip log` prints where).
-
-The first time, a screen-share picker pops up. Pick your monitor and tick
-**Allow a restore token** so it never asks again.
-
-### Start it automatically at login (pick one)
-
-**Hyprland (recommended).** Add to `~/.config/hypr/hyprland.conf`:
-
-```
-exec-once = rclip start
-bind = ALT, F10, exec, rclip save
-bind = ALT SHIFT, F10, exec, rclip save 10
-bind = ALT CTRL, F10, exec, rclip settings
-```
-
-**systemd user service.** Only if your session starts
-`graphical-session.target` (KDE, GNOME, or Hyprland via uwsm):
+Install the equivalent packages, then build:
 
 ```sh
+# Debian / Ubuntu
+sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+  gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
+  gstreamer1.0-libav gstreamer1.0-pipewire libnotify-bin
+
+# Fedora
+sudo dnf install gstreamer1-devel gstreamer1-plugins-base-devel \
+  gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugins-ugly-free \
+  gstreamer1-plugin-libav pipewire-gstreamer libnotify
+
+cargo install --path .
+```
+
+## Quick start
+
+```sh
+rclip start       # start recording in the background
+```
+
+The first time, your desktop's screen-share dialog opens. Pick your monitor.
+On Hyprland, tick **Allow a restore token** so it won't ask again.
+
+Then bind a key to `rclip save`. For Hyprland, add this to
+`~/.config/hypr/hyprland.conf`:
+
+```ini
+exec-once = rclip start                     # start with your session
+bind = ALT, F10, exec, rclip save           # save the whole buffer
+bind = ALT SHIFT, F10, exec, rclip save 10  # save only the last 10 seconds
+bind = ALT CTRL, F10, exec, rclip settings  # open settings
+```
+
+For KDE Plasma, go to System Settings → Shortcuts → Add New → Command and
+enter `rclip save`. To start rclip at login, add `rclip start` under
+System Settings → Autostart.
+
+For GNOME, go to Settings → Keyboard → Custom Shortcuts and add `rclip save`.
+
+Clips are saved to `~/Videos/Clips`.
+
+### Autostart with systemd (alternative)
+
+If your session starts `graphical-session.target` (KDE, GNOME, or Hyprland via uwsm):
+
+```sh
+cp contrib/rclip.service ~/.config/systemd/user/
 systemctl --user enable --now rclip
 ```
 
-**KDE.** System Settings → Autostart → Add → `rclip start`. Then
-System Settings → Shortcuts → Add New → Command → `rclip save` for the hotkey.
-
-### Controlling it
-
-- **Tray icon**: left-click opens settings. The right-click menu has Save
-  clip, Save last 10s, Open clips folder, Settings, and Quit. It needs a tray
-  in your bar (Waybar `tray` module, Quickshell SystemTray, or KDE/GNOME).
-- **Settings window**: `rclip settings`, or "rclip" in your app launcher.
-- **Terminal**:
+## Usage
 
 | Command | What it does |
 |---|---|
 | `rclip start` | Start recording in the background |
 | `rclip save [SECONDS]` | Save the buffer, or only the last SECONDS |
-| `rclip status` | Encoder, capture path, audio, buffer fill, RAM use |
+| `rclip status` | Show the encoder, capture mode, buffer fill and RAM use |
 | `rclip settings` | Open the settings window |
 | `rclip restart` | Restart the recorder to apply config changes |
-| `rclip quit` | Stop |
-| `rclip length SECONDS` | Change buffer length until restart |
-| `rclip run [--test]` | Run in this terminal (`--test`: test pattern) |
-| `rclip reset-source` | Forget the chosen screen |
-| `rclip log` | Path of the background log |
+| `rclip quit` | Stop recording |
+| `rclip length SECONDS` | Change the buffer length until the next restart |
+| `rclip run [--test]` | Run in the foreground (`--test` records a test pattern) |
+| `rclip reset-source` | Forget the chosen monitor |
+| `rclip log` | Print the path of the background log |
 
-## Settings
+**Tray icon.** Left-click opens settings. The right-click menu has Save clip,
+Save last 10s, Open clips folder, Settings and Quit. You need a tray in your
+bar for it to show, such as the Waybar `tray` module, Quickshell, KDE, or GNOME
+with the AppIndicator extension.
 
-Change them in `rclip settings` (clip length applies right away; everything
-else when you press **Save & restart recorder**), or edit
-`~/.config/rclip/config.toml` and run `rclip restart`:
+## Configuration
+
+You can change settings in the settings window. The clip length applies
+right away. Everything else applies when you click **Save & restart recorder**.
+
+You can also edit `~/.config/rclip/config.toml` directly and then run `rclip restart`:
 
 ```toml
 clip_seconds = 30            # buffer length, 5..600
 fps = 60
-bitrate_kbps = 20000         # ~75 MB of RAM for 30s
-keyframe_interval_secs = 1   # clips start on a keyframe, so may run up to +1s
+bitrate_kbps = 20000
+keyframe_interval_secs = 1   # clips start on a keyframe, so they may run up to this much longer
 encoder = "auto"             # auto | nvenc | vaapi | x264
 capture = "auto"             # auto | gpu | cpu
 output_dir = "~/Videos/Clips"
-system_audio = true          # default output's monitor
-microphone = false           # mixed into the same track
-mic_device = ""              # pactl list short sources; empty = default
+system_audio = true          # records the default output device
+microphone = false           # mixed into the same audio track
+mic_device = ""              # from `pactl list short sources`; empty = default
 show_cursor = true
 notify = true
 tray = true
-max_height = 0               # e.g. 1080 to downscale a 1440p/4K screen
+max_height = 0               # e.g. 1080 to downscale a 1440p / 4K screen; 0 = native
 ```
 
-`encoder = "auto"` tries NVENC (`nvh264enc`), then VA-API (`vah264enc`), then x264.
+## How it works
 
-## Game FPS and performance
+```
+screen ── portal ── PipeWire ──► H.264 encoder (NVENC / VA-API / x264) ─┐
+desktop audio (+ mic) ─────────► AAC encoder ───────────────────────────┴─► ring buffer (last N s)
+                                                                              │
+                                                  rclip save ─► mp4mux ─► clip_YYYY-MM-DD_HH-MM-SS.mp4
+```
 
-On Wayland the compositor has to copy every captured frame for the recorder.
-Two things in rclip keep that cheap:
+1. **Capture.** rclip asks for screen access through `xdg-desktop-portal`
+   and receives a PipeWire stream. That's the only way apps are allowed to
+   capture the screen on Wayland. A restore token is saved, so the dialog
+   appears only once.
+2. **Encode first, then buffer.** Raw 1080p60 is about 10 GB per 30 seconds,
+   so every frame is compressed on the GPU as it arrives. Only the small
+   encoded packets go into the buffer.
+3. **Ring buffer.** Packets older than N seconds are dropped one GOP (the
+   frames from one keyframe to the next) at a time, so the buffer always
+   starts on a keyframe.
+4. **Save.** On `rclip save`, the buffered packets are copied out (a cheap
+   refcount copy). A separate thread muxes them into an MP4 without
+   re-encoding, while recording keeps running.
+5. **Control.** The CLI, the tray and the settings window talk to the
+   recorder over a Unix socket at `$XDG_RUNTIME_DIR/rclip.sock`.
 
-1. **Capture rate cap.** rclip asks the portal for frames no faster than its
-   own `fps` (60 by default). Without that, xdg-desktop-portal-hyprland grabs
-   up to 120 frames a second. On a high-refresh monitor that's a lot of extra
-   compositor work, all thrown away.
-2. **Zero-copy GPU capture** (`capture = "auto"`). Frames stay on the GPU as
-   DMA-BUFs and go straight to NVENC (via OpenGL) or VA-API. The older path
-   made the compositor read every frame back into system RAM. That stalls the
-   GPU, which can tank a VSync'd game. If the GPU path fails to start, rclip
-   falls back to the CPU path by itself. `rclip status` shows which one is in use.
+### Capture modes and performance
 
-If a game still drops frames while rclip runs:
+On Wayland the compositor hands the recorder a copy of every frame. rclip
+keeps that cost low in two ways:
 
-- Check `rclip status`. If it says `capture cpu`, try `capture = "gpu"` and
-  `rclip restart`, then read `rclip log` for the reason it fails.
-- Lower `fps` to 30 or set `max_height = 1080` to test whether capture load is the cause.
-- Optional: cap the portal for every app in `~/.config/hypr/xdph.conf`:
-  ```
+- **It requests only the frames it needs.** rclip asks the portal for at most
+  `fps` frames per second. Otherwise `xdg-desktop-portal-hyprland` captures at
+  up to 120 fps, which costs GPU time on high-refresh monitors.
+- **Zero-copy GPU capture** (`capture = "auto"`). Frames stay on the GPU as
+  DMA-BUFs and go straight to NVENC (through OpenGL) or VA-API. That way the
+  compositor never has to read them back into system memory.
+
+When the recorder starts, it tries GPU zero-copy first. If that doesn't
+produce video, it falls back to CPU copy, and then to CPU copy without the
+fps request. `rclip status` shows which one is running.
+
+> The GPU zero-copy path is new and has had little testing so far. If you try
+> it, please open an issue with your GPU, driver and compositor, and say
+> whether `rclip status` shows `capture gpu`.
+
+If a game loses FPS while rclip is running:
+
+- Lower `fps` to 30 or set `max_height = 1080` and see if it helps.
+- On Hyprland, you can cap the portal for every app in `~/.config/hypr/xdph.conf`:
+  ```ini
   screencopy {
       max_fps = 60
       allow_token_by_default = true
   }
   ```
-- `rclip quit` and compare. If FPS is the same without rclip, it's not rclip.
+- Run `rclip quit` and compare. If FPS stays the same, rclip isn't the cause.
 
 ## Troubleshooting
 
-- **`Unknown command: rclip`**: `sudo ln -sf ~/.cargo/bin/rclip /usr/local/bin/rclip`
-- **"portal ScreenCast is not available"**: install and run your portal
-  backend (`xdg-desktop-portal-hyprland`), then log out and in.
-- **No audio**: `pactl get-default-sink` should name your speakers/headset;
-  rclip records that sink's monitor.
-- **No tray icon**: your bar needs a StatusNotifierItem tray. Everything else
-  works without it.
-- Debug logs: `rclip quit; GST_DEBUG=2 rclip run`.
+| Problem | Fix |
+|---|---|
+| `Unknown command: rclip` (fish) | `sudo ln -sf ~/.cargo/bin/rclip /usr/local/bin/rclip` |
+| "portal ScreenCast is not available" | Install your portal backend (e.g. `xdg-desktop-portal-hyprland`), then log out and back in |
+| No audio in clips | `pactl get-default-sink` should name your speakers or headset; rclip records that device |
+| No tray icon | Your bar needs a StatusNotifierItem tray. Everything else works without it |
+| Picks the wrong monitor | `rclip reset-source`, then `rclip restart` |
+| Anything else | `rclip quit`, then `GST_DEBUG=2 rclip run`, and open an issue with the output |
 
-## Code map
+## Roadmap
 
-- `src/portal.rs`: screen-share permission, returns the PipeWire fd + node
-- `src/pipeline.rs`: capture → encode → appsink, GPU/CPU paths, encoder auto-pick
-- `src/ring.rs`: the rolling buffer, trimmed by timestamp on keyframe boundaries
-- `src/save.rs`: snapshot → mp4 without re-encoding
-- `src/daemon.rs`: recorder process, control socket, GPU→CPU fallback, restart
-- `src/tray.rs`: tray icon (ksni)
-- `src/gui.rs`: settings window (egui)
-- `src/main.rs`: CLI, `rclip start`
+- [ ] Hotkey through the GlobalShortcuts portal, so no compositor bind is needed
+- [ ] Clip library with trimming in the settings window
+- [ ] Separate audio tracks for game and mic
+- [ ] HEVC / AV1 encoding
+- [ ] AUR package
+
+## Contributing
+
+Issues and pull requests are welcome. To hack on it:
+
+```sh
+cargo run -- run --test   # records a test pattern, no portal needed
+cargo test
+```
+
+Code map:
+
+| File | What's in it |
+|---|---|
+| `src/portal.rs` | Screen-share permission. Returns the PipeWire fd and node |
+| `src/pipeline.rs` | Capture → encode → appsink, the GPU and CPU paths, encoder auto-pick |
+| `src/ring.rs` | The rolling buffer, trimmed on keyframe boundaries |
+| `src/save.rs` | Snapshot → MP4 without re-encoding |
+| `src/daemon.rs` | The recorder process: control socket, capture fallback, restart |
+| `src/tray.rs` | Tray icon (StatusNotifierItem via `ksni`) |
+| `src/gui.rs` | Settings window (`egui`) |
+| `src/main.rs` | CLI and `rclip start` |
+
+## License
+
+[MIT](LICENSE)

@@ -132,7 +132,10 @@ pub fn start_background() -> Result<()> {
     // Give it a moment so `rclip status` works right after.
     for _ in 0..30 {
         if is_running() {
-            println!("rclip is recording in the background. Log: {}", log.display());
+            println!(
+                "rclip is recording in the background. Log: {}",
+                log.display()
+            );
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(100));

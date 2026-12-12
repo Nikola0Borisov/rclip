@@ -28,7 +28,16 @@ pub fn notify(cfg: &Config, title: &str, body: &str) {
         return;
     }
     let _ = std::process::Command::new("notify-send")
-        .args(["-a", "rclip", "-i", "media-record", "-t", "3000", title, body])
+        .args([
+            "-a",
+            "rclip",
+            "-i",
+            "media-record",
+            "-t",
+            "3000",
+            title,
+            body,
+        ])
         .spawn();
 }
 
@@ -52,7 +61,11 @@ fn wait_first_frame(
             &[gst::MessageType::Error],
         ) && let gst::MessageView::Error(e) = msg.view()
         {
-            bail!("{} ({})", e.error(), e.debug().map(|d| d.to_string()).unwrap_or_default());
+            bail!(
+                "{} ({})",
+                e.error(),
+                e.debug().map(|d| d.to_string()).unwrap_or_default()
+            );
         }
     }
     if accept_timeout {
@@ -141,7 +154,9 @@ pub fn run(test: bool) -> Result<()> {
         eprintln!(
             "rclip: got PipeWire node {} {}",
             cap.node_id,
-            cap.size.map(|(w, h)| format!("({w}x{h})")).unwrap_or_default()
+            cap.size
+                .map(|(w, h)| format!("({w}x{h})"))
+                .unwrap_or_default()
         );
         (
             pipeline::VideoSource::Portal {
@@ -160,7 +175,11 @@ pub fn run(test: bool) -> Result<()> {
         cfg.fps,
         cfg.bitrate_kbps,
         built.encoder,
-        if built.gpu { "gpu zero-copy" } else { "cpu copy" },
+        if built.gpu {
+            "gpu zero-copy"
+        } else {
+            "cpu copy"
+        },
         if built.has_audio { "on" } else { "off" }
     );
 
@@ -177,12 +196,14 @@ pub fn run(test: bool) -> Result<()> {
     // Control socket.
     {
         let shared = shared.clone();
-        std::thread::Builder::new().name("ipc".into()).spawn(move || {
-            for conn in listener.incoming().flatten() {
-                let shared = shared.clone();
-                std::thread::spawn(move || handle(conn, &shared));
-            }
-        })?;
+        std::thread::Builder::new()
+            .name("ipc".into())
+            .spawn(move || {
+                for conn in listener.incoming().flatten() {
+                    let shared = shared.clone();
+                    std::thread::spawn(move || handle(conn, &shared));
+                }
+            })?;
     }
 
     let _tray = if cfg.tray {
@@ -194,7 +215,10 @@ pub fn run(test: bool) -> Result<()> {
     notify(
         &cfg,
         "rclip is recording",
-        &format!("The last {}s are kept. Press your clip key to save.", cfg.clip_seconds),
+        &format!(
+            "The last {}s are kept. Press your clip key to save.",
+            cfg.clip_seconds
+        ),
     );
 
     let pipeline = built.pipeline;
@@ -206,7 +230,9 @@ pub fn run(test: bool) -> Result<()> {
             gst::MessageView::Error(e) => {
                 result = Err(anyhow!(
                     "pipeline error from {}: {} ({})",
-                    msg.src().map(|s| s.path_string().to_string()).unwrap_or_default(),
+                    msg.src()
+                        .map(|s| s.path_string().to_string())
+                        .unwrap_or_default(),
                     e.error(),
                     e.debug().map(|d| d.to_string()).unwrap_or_default()
                 ));
@@ -279,7 +305,11 @@ fn handle(conn: UnixStream, shared: &Arc<Shared>) {
         "status" => format!("OK {}", status(shared)),
         "quit" | "restart" => {
             let restart = line.trim() == "restart";
-            let _ = (&conn).write_all(if restart { b"OK restarting\n" } else { b"OK stopping\n" });
+            let _ = (&conn).write_all(if restart {
+                b"OK restarting\n"
+            } else {
+                b"OK stopping\n"
+            });
             drop(conn);
             if restart {
                 self::restart(shared)
@@ -304,7 +334,9 @@ fn save_inner(shared: &Shared, secs: Option<u32>) -> Result<String> {
     // One save at a time; recording keeps going meanwhile.
     let _guard = shared.saving.lock().unwrap();
     let snap = shared.ring.lock().unwrap().snapshot(secs);
-    let stem = chrono::Local::now().format("clip_%Y-%m-%d_%H-%M-%S").to_string();
+    let stem = chrono::Local::now()
+        .format("clip_%Y-%m-%d_%H-%M-%S")
+        .to_string();
     let dir = shared.cfg.output_dir();
     std::fs::create_dir_all(&dir)?;
     let mut path = dir.join(format!("{stem}.mp4"));

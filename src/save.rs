@@ -46,7 +46,16 @@ pub fn write_mp4(snap: Snapshot, path: &Path) -> Result<ClockTime> {
     let last = snap.video.pkts.back().and_then(|b| ts(b)).unwrap_or(base);
 
     if std::env::var_os("RCLIP_DEBUG").is_some() {
-        eprintln!("rclip: save: {} video pkts, {} audio pkts, audio caps {:?}, v {:?}..{:?} a {:?}..{:?}", snap.video.pkts.len(), snap.audio.pkts.len(), snap.audio.caps, base, last, snap.audio.pkts.front().and_then(|b| ts(b)), snap.audio.pkts.back().and_then(|b| ts(b)));
+        eprintln!(
+            "rclip: save: {} video pkts, {} audio pkts, audio caps {:?}, v {:?}..{:?} a {:?}..{:?}",
+            snap.video.pkts.len(),
+            snap.audio.pkts.len(),
+            snap.audio.caps,
+            base,
+            last,
+            snap.audio.pkts.front().and_then(|b| ts(b)),
+            snap.audio.pkts.back().and_then(|b| ts(b))
+        );
     }
     let pipeline = gst::Pipeline::with_name("rclip-save");
     let mux = gst::ElementFactory::make("mp4mux").build()?;
@@ -81,7 +90,8 @@ pub fn write_mp4(snap: Snapshot, path: &Path) -> Result<ClockTime> {
 
     for b in &snap.video.pkts {
         if let Some(b) = rebased(b, base) {
-            vsrc.push_buffer(b).map_err(|e| anyhow!("push video: {e:?}"))?;
+            vsrc.push_buffer(b)
+                .map_err(|e| anyhow!("push video: {e:?}"))?;
         }
     }
     vsrc.end_of_stream().ok();
@@ -92,7 +102,8 @@ pub fn write_mp4(snap: Snapshot, path: &Path) -> Result<ClockTime> {
                 break;
             }
             if let Some(b) = rebased(b, base) {
-                asrc.push_buffer(b).map_err(|e| anyhow!("push audio: {e:?}"))?;
+                asrc.push_buffer(b)
+                    .map_err(|e| anyhow!("push audio: {e:?}"))?;
             }
         }
         asrc.end_of_stream().ok();

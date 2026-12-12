@@ -2,8 +2,13 @@
 name = "rclip"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Always-on replay buffer (instant clips) for Linux / Wayland"
 license = "MIT"
+repository = "https://github.com/Nikola0Borisov/rclip"
+readme = "README.md"
+keywords = ["clip", "replay", "screen-recorder", "wayland", "pipewire"]
+categories = ["multimedia::video"]
 
 [dependencies]
 anyhow = "1.0.105"

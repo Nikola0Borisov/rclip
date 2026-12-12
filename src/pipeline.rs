@@ -17,9 +17,9 @@ pub enum VideoSource {
 }
 
 fn make(factory: &str) -> Result<gst::Element> {
-    gst::ElementFactory::make(factory)
-        .build()
-        .with_context(|| format!("GStreamer element '{factory}' is missing (see README for packages)"))
+    gst::ElementFactory::make(factory).build().with_context(|| {
+        format!("GStreamer element '{factory}' is missing (see README for packages)")
+    })
 }
 
 fn exists(factory: &str) -> bool {
@@ -127,10 +127,7 @@ fn make_aac_encoder() -> Option<gst::Element> {
     None
 }
 
-fn make_appsink(
-    ring: Arc<Mutex<Ring>>,
-    video: bool,
-) -> gst_app::AppSink {
+fn make_appsink(ring: Arc<Mutex<Ring>>, video: bool) -> gst_app::AppSink {
     let sink = gst_app::AppSink::builder()
         .sync(false)
         .max_buffers(0)
@@ -140,7 +137,10 @@ fn make_appsink(
             .new_sample(move |s| {
                 let sample = s.pull_sample().map_err(|_| gst::FlowError::Eos)?;
                 let caps = sample.caps().map(|c| c.to_owned());
-                if let Some(buf) = sample.buffer_owned().and_then(|b| to_running_time(&sample, b)) {
+                if let Some(buf) = sample
+                    .buffer_owned()
+                    .and_then(|b| to_running_time(&sample, b))
+                {
                     let mut r = ring.lock().unwrap();
                     if video {
                         r.push_video(caps, buf);
@@ -192,7 +192,9 @@ pub struct Built {
 /// Which GPU import path an encoder can use, if any.
 fn gpu_path(enc_name: &str) -> Option<&'static str> {
     match enc_name {
-        "nvh264enc" | "nvcudah264enc" if exists("glupload") && exists("glcolorconvert") => Some("gl"),
+        "nvh264enc" | "nvcudah264enc" if exists("glupload") && exists("glcolorconvert") => {
+            Some("gl")
+        }
         "vah264enc" | "vah264lpenc" if exists("vapostproc") => Some("va"),
         _ => None,
     }
@@ -208,7 +210,11 @@ pub fn build(
     let pipeline = gst::Pipeline::with_name("rclip-capture");
     let is_test = matches!(src, VideoSource::Test);
     let (enc, fmt, enc_name) = make_encoder(cfg)?;
-    let gpu = if want_gpu && !is_test { gpu_path(&enc_name) } else { None };
+    let gpu = if want_gpu && !is_test {
+        gpu_path(&enc_name)
+    } else {
+        None
+    };
 
     // ---------- video ----------
     let vsrc = match src {
@@ -291,7 +297,10 @@ pub fn build(
             set_if(&conv, "n-threads", "0");
             chain.push(rate);
             chain.push(scale);
-            chain.push(caps_filter(&format!("video/x-raw,framerate={}/1{height}", cfg.fps))?);
+            chain.push(caps_filter(&format!(
+                "video/x-raw,framerate={}/1{height}",
+                cfg.fps
+            ))?);
             chain.push(conv);
             chain.push(caps_filter(&format!("video/x-raw,format={fmt}"))?);
         }
