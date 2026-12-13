@@ -130,7 +130,29 @@ fn start_pipeline(
     Err(last_err.context("every capture method failed"))
 }
 
+/// The ring frees packets in FIFO order after they were allocated on
+/// several encoder threads, which is a bad fit for glibc's defaults: freed
+/// space stays inside per-thread heap arenas instead of going back to the OS.
+/// Fewer arenas and a fixed mmap threshold (large packets get their own
+/// mapping, unmapped on free) keep RSS close to what the ring actually holds.
+fn tune_allocator() {
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
+}
+
+/// Hand freed heap memory back to the OS (after a save, or a smaller buffer).
+pub fn trim_heap() {
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
 pub fn run(test: bool) -> Result<()> {
+    tune_allocator();
     let cfg = Config::load()?;
     gst::init()?;
 
@@ -252,13 +274,14 @@ pub fn run(test: bool) -> Result<()> {
 pub fn status(shared: &Shared) -> String {
     let r = shared.ring.lock().unwrap();
     format!(
-        "recording | encoder {} | capture {} | audio {} | buffer {:.1}s of {}s | {} MB in RAM",
+        "recording | encoder {} | capture {} | audio {} | buffer {:.1}s of {}s | {} MB in RAM ({} MB allocated)",
         shared.encoder,
         if shared.gpu { "gpu" } else { "cpu" },
         if shared.has_audio { "on" } else { "off" },
         r.duration().mseconds() as f64 / 1000.0,
         r.keep.seconds(),
-        (r.video.bytes() + r.audio.bytes()) / 1_000_000
+        (r.video.bytes() + r.audio.bytes()) / 1_000_000,
+        (r.video.alloc_bytes() + r.audio.alloc_bytes()) / 1_000_000
     )
 }
 
@@ -298,6 +321,7 @@ fn handle(conn: UnixStream, shared: &Arc<Shared>) {
         "length" => match parts.next().and_then(|s| s.parse::<u32>().ok()) {
             Some(n) if (5..=600).contains(&n) => {
                 shared.ring.lock().unwrap().set_seconds(n);
+                trim_heap();
                 format!("OK buffer length set to {n}s")
             }
             _ => "ERR length must be 5..600 seconds".into(),
@@ -345,7 +369,9 @@ fn save_inner(shared: &Shared, secs: Option<u32>) -> Result<String> {
         path = dir.join(format!("{stem}_{n}.mp4"));
         n += 1;
     }
-    let dur = save::write_mp4(snap, &path)?;
+    let dur = save::write_mp4(snap, &path);
+    trim_heap();
+    let dur = dur?;
     let msg = format!(
         "saved {:.1}s to {}",
         dur.mseconds() as f64 / 1000.0,

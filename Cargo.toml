@@ -18,6 +18,7 @@ dirs = "7.0.0"
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "default_fonts"] }
 gst = { package = "gstreamer", version = "0.25" }
 gst-app = { package = "gstreamer-app", version = "0.25" }
+libc = "0.2"
 ksni = { version = "0.3", features = ["blocking"] }
 serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.54.2", features = ["rt", "macros"] }

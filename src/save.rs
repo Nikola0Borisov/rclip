@@ -58,10 +58,21 @@ pub fn write_mp4(snap: Snapshot, path: &Path) -> Result<ClockTime> {
         );
     }
     let pipeline = gst::Pipeline::with_name("rclip-save");
+    // Headers-first ("faststart") file without `faststart=true`: that mode
+    // stages the whole clip in a temp file under /tmp, which is usually tmpfs,
+    // i.e. a second copy of the clip in RAM. Instead reserve room for the
+    // index at the start of the file; we know the duration up front.
+    // The index costs ~5 bytes per packet; reserve 12 per video packet per
+    // second (the busiest track), unused space becomes a `free` atom.
     let mux = gst::ElementFactory::make("mp4mux").build()?;
-    if mux.find_property("faststart").is_some() {
-        mux.set_property("faststart", true);
-    }
+    let dur = last.saturating_sub(base);
+    let pkts_per_sec = snap.video.pkts.len() as u64 * 1000 / dur.mseconds().max(1000);
+    let per_sec = (pkts_per_sec * 12).clamp(550, 10_000) as u32;
+    mux.set_property(
+        "reserved-max-duration",
+        (dur + ClockTime::from_seconds(5)).nseconds(),
+    );
+    mux.set_property("reserved-bytes-per-sec", per_sec);
     let sink = gst::ElementFactory::make("filesink")
         .property("location", path.to_string_lossy().to_string())
         .build()?;
