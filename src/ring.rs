@@ -13,6 +13,16 @@ impl Track {
     pub fn bytes(&self) -> usize {
         self.pkts.iter().map(|b| b.size()).sum()
     }
+
+    /// Bytes actually allocated for the packets (>= `bytes()` when an
+    /// element hands out buffers bigger than their payload).
+    pub fn alloc_bytes(&self) -> usize {
+        self.pkts
+            .iter()
+            .flat_map(|b| b.iter_memories())
+            .map(|m| m.maxsize())
+            .sum()
+    }
 }
 
 pub fn ts(b: &gst::BufferRef) -> Option<ClockTime> {
@@ -120,6 +130,12 @@ impl Ring {
         self.keep = ClockTime::from_seconds(s as u64);
         self.trim_video();
         self.trim_audio();
+        // A shorter buffer won't regrow the deques; give the slots back.
+        for t in [&mut self.video, &mut self.audio] {
+            if t.pkts.capacity() > 2 * t.pkts.len() {
+                t.pkts.shrink_to_fit();
+            }
+        }
     }
 
     pub fn duration(&self) -> ClockTime {
@@ -199,6 +215,33 @@ mod tests {
         assert!(r.video.pkts.is_empty());
         r.push_video(None, pkt(100, true));
         assert_eq!(r.video.pkts.len(), 1);
+    }
+
+    #[test]
+    fn alloc_bytes_counts_whole_allocation() {
+        gst::init().unwrap();
+        let mut r = Ring::new(10);
+        for i in 0..20u64 {
+            r.push_video(None, pkt(i * 100, i % 10 == 0));
+        }
+        assert_eq!(r.video.bytes(), 20 * 10);
+        assert!(r.video.alloc_bytes() >= r.video.bytes());
+    }
+
+    #[test]
+    fn shrinking_buffer_releases_capacity() {
+        gst::init().unwrap();
+        let mut r = Ring::new(60);
+        // 60s at 60fps, keyframe every 1s.
+        for i in 0..3600u64 {
+            r.push_video(None, pkt(i * 1000 / 60, i % 60 == 0));
+        }
+        let before = r.video.pkts.capacity();
+        r.set_seconds(5);
+        assert!(is_key(r.video.pkts.front().unwrap()));
+        assert!(r.duration() >= ClockTime::from_seconds(5));
+        assert!(r.duration() <= ClockTime::from_seconds(6));
+        assert!(r.video.pkts.capacity() < before / 4);
     }
 
     #[test]

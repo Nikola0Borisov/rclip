@@ -2349,6 +2349,7 @@ dependencies = [
  "gstreamer",
  "gstreamer-app",
  "ksni",
+ "libc",
  "serde",
  "tokio",
  "toml",

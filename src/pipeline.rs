@@ -233,7 +233,10 @@ pub fn build(
         VideoSource::Test => {
             let e = make("videotestsrc")?;
             e.set_property("is-live", true);
-            e.set_property_from_str("pattern", "ball");
+            // RCLIP_TEST_PATTERN=snow gives incompressible frames, so the
+            // encoder runs at the configured bitrate (useful for memory tests).
+            let pattern = std::env::var("RCLIP_TEST_PATTERN").unwrap_or_else(|_| "ball".into());
+            e.set_property_from_str("pattern", &pattern);
             e
         }
     };
@@ -245,15 +248,25 @@ pub fn build(
         Some(_) => "(memory:DMABuf)",
         None => "",
     };
-    let src_caps = if cap_fps {
-        caps_filter(&format!("video/x-raw{mem},max-framerate={}/1", cfg.fps))?
+    // Test source: screen-sized frames, so tests resemble real capture.
+    let size = if is_test {
+        ",width=1920,height=1080"
     } else {
-        caps_filter(&format!("video/x-raw{mem}"))?
+        ""
+    };
+    let src_caps = if cap_fps {
+        caps_filter(&format!(
+            "video/x-raw{mem},max-framerate={}/1{size}",
+            cfg.fps
+        ))?
+    } else {
+        caps_filter(&format!("video/x-raw{mem}{size}"))?
     };
 
     let vq = make("queue")?;
     set_if(&vq, "leaky", "downstream");
-    set_if(&vq, "max-size-buffers", "4");
+    // Raw frames are big (8 MB at 1080p BGRx): keep very few queued.
+    set_if(&vq, "max-size-buffers", "2");
     set_if(&vq, "max-size-time", "0");
     set_if(&vq, "max-size-bytes", "0");
 
@@ -305,7 +318,13 @@ pub fn build(
             chain.push(caps_filter(&format!("video/x-raw,format={fmt}"))?);
         }
     }
-    chain.push(make("queue")?);
+    // Thread boundary before the encoder. The default limits (200 buffers,
+    // 10 MB, 1 s) would let several raw frames pile up when the encoder lags.
+    let eq = make("queue")?;
+    set_if(&eq, "max-size-buffers", "2");
+    set_if(&eq, "max-size-time", "0");
+    set_if(&eq, "max-size-bytes", "0");
+    chain.push(eq);
     chain.push(enc);
     chain.push(make("h264parse")?);
     chain.push(caps_filter("video/x-h264,stream-format=avc,alignment=au")?);
